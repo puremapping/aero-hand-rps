@@ -229,7 +229,13 @@ def run_cli(args):
                                         -B.outcome(ev["robot"], ev["human"]))
         print(f"    {game.score}  时间戳 {'✅' if ev['order_ok'] else '❌'}  "
               f"通道={ev['channel']}")
-    if game.history:
+        # 2026-11-29 修复组长 CLI bug：原代码只在循环结束后调一次 finish_bout，
+        # 整场算一局，局级熔断复位（finish_bout 内 llm_off_for_bout=False）从不触发，
+        # 导致 LLM 一旦熔断整场回不来。GUI 每轮调 bout_done/finish_bout，CLI 以前没有。
+        if game.bout_done():
+            bev = game.finish_bout()
+            print(f"   [局{bev['bout']}] {bev['winner']} — 局末已结算/熔断复位")
+    if game.history and not (len(game.history) % game.rounds_per_bout == 0):
         ev = game.finish_bout()
         print(f"\n本局结束：机器人 {ev['robot_wins']} / 你 {ev['human_wins']} / 平 {ev['draws']}"
               f" → {ev['winner']}")
