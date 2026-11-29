@@ -157,8 +157,24 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # 项目根
 SIM = os.path.join(ROOT, "sim2real")
 CFG = os.path.join(SIM, ".rps_llm.json")
 
-FLASH_BASE = os.environ.get("DEEPSEEK_BASE", "https://api.deepseek.com/v1")
-FLASH_MODEL = os.environ.get("DEEPSEEK_MODEL", "deepseek-flash")
+# 本地配置桥接（2026-11-29）：OpenAI 兼容模型的 base/model/timeout 放本机 .rps_llm.json。
+# 优先级：环境变量 > 配置文件 > 内置默认；配置文件不存在时行为与原来完全一致。
+def _read_cfg():
+    try:
+        if os.path.exists(CFG):
+            with open(CFG, encoding="utf-8") as f:
+                return json.load(f) or {}
+    except Exception:
+        pass
+    return {}
+
+
+_CFG_DATA = _read_cfg()
+FLASH_BASE = (os.environ.get("DEEPSEEK_BASE") or _CFG_DATA.get("base")
+              or "https://api.deepseek.com/v1")
+FLASH_MODEL = (os.environ.get("DEEPSEEK_MODEL") or _CFG_DATA.get("model")
+               or "deepseek-flash")
+FLASH_TIMEOUT = float(_CFG_DATA.get("flash_timeout", 3.0))
 LOCAL_BASE = os.environ.get("OLLAMA_BASE", "http://127.0.0.1:11434/v1")
 LOCAL_MODEL = os.environ.get("OLLAMA_MODEL", "deepseek-r1:8b_m")
 DEFAULT_KEY_FILE = r"D:\大肥鱼\deepseek-key.txt"
@@ -289,8 +305,10 @@ class LLMDecider:
     """
 
     def __init__(self, strategy_md: str | None = None, timeout=None,
-                 prefer="flash", key=None, flash_timeout=3.0, local_timeout=8.0,
+                 prefer="flash", key=None, flash_timeout=None, local_timeout=8.0,
                  allow_local=None):
+        if flash_timeout is None:            # 未显式传 → 用本机配置（默认 3.0）
+            flash_timeout = FLASH_TIMEOUT
         if timeout is not None:              # 兼容：老调用只传一个 timeout
             flash_timeout = local_timeout = timeout
         self.flash_timeout = float(flash_timeout)
@@ -351,15 +369,18 @@ class LLMDecider:
 
     # ---------- 调用 ----------
     def _one(self, base, model, key, messages, timeout, retry_backoff=0.4):
-        """单通道调用：遇到 429/5xx 只重试一次（仍在超时预算内），解析失败不重试。"""
+        """单通道调用：429/5xx/超时都重试一次（各有 timeout 预算），解析失败不重试。
+        2026-11-29：BUPT 经 magpie 偶发卡顿到 10s+，超时原不重试导致整局降规则；
+        把超时也纳入 transient，配合 flash_timeout=5 → 两次共 10s 总预算。"""
         last = None
         for attempt in (1, 2):
             try:
                 text, dt, usage = _post(base, model, key, messages, timeout)
             except LLMError as e:
                 last = e
-                transient = any(code in str(e) for code in ("HTTP 429", "HTTP 500",
-                                                            "HTTP 502", "HTTP 503", "HTTP 504"))
+                transient = isinstance(e, LLMTimeout) or any(
+                    code in str(e) for code in ("HTTP 429", "HTTP 500",
+                                                "HTTP 502", "HTTP 503", "HTTP 504"))
                 if attempt == 1 and transient:
                     time.sleep(retry_backoff)
                     continue
