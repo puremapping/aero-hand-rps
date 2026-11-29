@@ -425,6 +425,9 @@ def run_gui(args):
         nxt.config(state="disabled")
         for b in mv.values():
             b.config(state="normal")
+        # joint 内核：话术在人出拳前就推给 GUI（原内核无 on_utter，不受影响）
+        if hasattr(game, "on_utter"):
+            game.on_utter = lambda text, rnd: box.put(("utter", text))
         if cam is not None:
             def get_human():
                 """3-2-1 倒计时 **与** 摄像头识别同时开始（用户要求：出拳同时识别）。"""
@@ -446,7 +449,7 @@ def run_gui(args):
             n0 = len(game.events)
             ev = game.play_round(get_human)
             for e in game.events[n0:]:          # 把降级/参考/出拳方/恢复事件转给界面
-                if e.get("type") in ("degraded", "hints", "decider", "recovered"):
+                if e.get("type") in ("degraded", "hints", "decider", "recovered", "taunt"):
                     box.put((e["type"], e))
             if ev.get("type") == "reveal":
                 box.put(("reveal", ev))
@@ -490,6 +493,14 @@ def run_gui(args):
                 elif kind == "decider":
                     lab = val.get("label") or "Hedge"
                     who_v.set(f"当前出拳方：{lab}")
+                elif kind == "utter":
+                    # joint 内核：点下一轮后、人出拳前就显示话术
+                    say.set(val or "")
+                    if val:
+                        talk.configure(state="normal")
+                        talk.insert("end", f"第{game.round_no}轮 大肥鱼：{val}\n")
+                        talk.see("end")
+                        talk.configure(state="disabled")
                 elif kind == "recovered":
                     lab = val.get("label") or "LLM"
                     who_v.set(f"当前出拳方：{lab}")
@@ -500,16 +511,18 @@ def run_gui(args):
                     ev = val
                     big.set(f"你 {ZH[ev['human']]}  vs  机械手 {ZH[ev['robot']]}"
                             f"  →  {RESULT_ZH[ev['result']]}")
-                    say.set(ev.get("taunt") or "")
+                    _joint = hasattr(game, "on_utter")
+                    if not _joint:
+                        say.set(ev.get("taunt") or "")   # joint 已在「点下一轮」时显示，不重复
                     refresh()
                     t = (ev.get("taunt") or "").strip()
-                    if t:
+                    if t and not _joint:
                         talk.configure(state="normal")
                         talk.insert("end", f"第{ev['round']}轮 大肥鱼：{t}\n")
                         talk.see("end")
                         talk.configure(state="disabled")
-                    log_v.set(f"第{ev['round']}轮 通道={ev['channel']}"
-                              f"  耗时={ev['latency']}  时间戳顺序={'OK' if ev['order_ok'] else 'FAIL'}")
+                    log_v.set(f"第{ev['round']}轮 通道={ev.get('channel','-')} "
+                              f" 耗时={ev.get('latency','-')}  时间戳顺序={'OK' if ev.get('order_ok') else 'FAIL'}")
                 elif kind == "bout":
                     big.set(f"本局结束：机器人 {val['robot_wins']} / 你 {val['human_wins']}"
                             f" / 平 {val['draws']}")
@@ -563,6 +576,9 @@ def run_gui(args):
                     raise SystemExit(0)
         except queue.Empty:
             pass
+        except Exception as e:
+            # 任何一个事件分支抛异常都不能让 drain 停摆——否则界面永久卡住
+            log_v.set(f"[界面异常] {type(e).__name__}: {e}")
         root.after(60, drain)
 
     def on_estop():

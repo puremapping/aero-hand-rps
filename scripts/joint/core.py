@@ -64,6 +64,7 @@ class JointGame:
         self.bout = 1
         self.events = []
         self.before_move = None
+        self.on_utter = None                   # 决策完立即回调（GUI 在人出拳前显示话术用）
         self._llm = None                       # joint 内核不接 LLM 决策（按项目定论）
         # 用户隔离的后端：从用户状态目录恢复，key=(user_id, strategy)
         from . import backends as JB
@@ -134,6 +135,12 @@ class JointGame:
         if u:
             self.log(f"[机器人说] {u.replace(chr(10), ' / ')}")
         self.emit({"type": "taunt", "text": u})
+        # joint 内核专属：决策完立即推给 GUI，在人出拳前就显示（原内核无此回调，行为不变）
+        if callable(self.on_utter):
+            try:
+                self.on_utter(u, self.round_no)
+            except Exception:
+                pass
 
         # ④ 人出拳
         human = get_human()
