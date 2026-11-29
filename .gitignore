@@ -30,3 +30,8 @@ monitor-live.csv
 # joint 内核运行态（每用户独立状态/历史/锁，不进版本库）
 joint_state/
 kernel_choice.json
+
+# LLM key 与配置（凭证，不进版本库）
+.rps_llm.key
+.rps_llm.json
+启动对局-LLM(BUPT).bat
