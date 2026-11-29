@@ -277,8 +277,9 @@ def run_gui(args):
     log_v = tk.StringVar(value="")
     busy = {"v": False}
 
-    tk.Label(root, textvariable=big, font=("Microsoft YaHei", 26, "bold"),
-             fg="#1d4ed8").pack(pady=10)
+    big_label = tk.Label(root, textvariable=big, font=("Microsoft YaHei", 26, "bold"),
+                         fg="#1d4ed8")
+    big_label.pack(pady=10)
     tk.Label(root, textvariable=score_v, font=("Microsoft YaHei", 14)).pack()
     who_v = tk.StringVar(value="当前出拳方：—")
     tk.Label(root, textvariable=who_v, font=("Microsoft YaHei", 11, "bold"),
@@ -377,7 +378,7 @@ def run_gui(args):
     root.after(300, cam_tick)
 
     top = ttk.Frame(root)
-    top.pack(pady=2)
+    top.pack(pady=2, before=big_label)   # 置顶：否则 pack 顺序会把它排在大字/摄像头之后挤出窗口
     # 内核选择（joint 是分层心理战内核）：写配置，重启对局生效
     ttk.Label(top, text="内核：").pack(side="left")
     kern_v = tk.StringVar(value=args.kernel)
