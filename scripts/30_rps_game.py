@@ -227,12 +227,15 @@ def run_cli(args):
                                         -B.outcome(ev["robot"], ev["human"]))
         print(f"    {game.score}  时间戳 {'✅' if ev['order_ok'] else '❌'}  "
               f"通道={ev['channel']}")
-        # joint 内核的 L0 是局级 bandit：每 rounds_per_bout 轮必须封一局，
-        # 让 finish_bout 结算净胜并为下一局重采样 gate。原内核不需要这步（它靠 GUI 分局）。
-        if getattr(args, "kernel", "classic") == "joint" and game.bout_done():
+        # 局级 bandit（joint 内核的 L0）与 LLM 熔断复位都要求 CLI 按 rounds_per_bout 分局；
+        # 原内核 CLI 从不 finish_bout，导致整场算一局、LLM 熔断后不复位（CLI/GUI 行为不一致 bug）。
+        if game.bout_done():
             bev = game.finish_bout()
-            print(f"   [局{bev['bout']}] 净胜={bev['net']:+d} → L0 重采样下一局")
-    if game.history and not (getattr(args, "kernel", "classic") == "joint" and len(game.history) % game.rounds_per_bout == 0):
+            if getattr(args, "kernel", "classic") == "joint":
+                print(f"   [局{bev['bout']}] 净胜={bev['net']:+d} → L0 重采样下一局")
+            else:
+                print(f"   [局{bev['bout']}] {bev['winner']} — 熔断已复位")
+    if game.history and not (len(game.history) % game.rounds_per_bout == 0):
         ev = game.finish_bout()
         print(f"\n本局结束：机器人 {ev['robot_wins']} / 你 {ev['human_wins']} / 平 {ev['draws']}"
               f" → {ev['winner']}")
@@ -375,15 +378,40 @@ def run_gui(args):
 
     top = ttk.Frame(root)
     top.pack(pady=2)
+    # 内核选择（joint 是分层心理战内核）：写配置，重启对局生效
+    ttk.Label(top, text="内核：").pack(side="left")
+    kern_v = tk.StringVar(value=args.kernel)
+    kern_box = ttk.Combobox(top, textvariable=kern_v, state="readonly", width=10,
+                            values=["classic", "joint"])
+    kern_box.pack(side="left", padx=4)
     ttk.Label(top, text="策略：").pack(side="left")
     strat = tk.StringVar(value=args.strategy)
-    ttk.Combobox(top, textvariable=strat, state="readonly", width=16,
-                 values=[k for k, _ in B.choices()] + ["llm"]).pack(side="left", padx=4)
+
+    def _strategy_values():
+        if kern_v.get() == "joint":
+            return ["joint_staged", "joint_staged_soft", "joint_joint"]
+        return [k for k, _ in B.choices()] + ["llm"]
+
+    strat_box = ttk.Combobox(top, textvariable=strat, state="readonly", width=16,
+                             values=_strategy_values())
+    strat_box.pack(side="left", padx=4)
+
+    def _on_kernel_change(_e=None):
+        # 内核/策略写盘，下次启动生效；同时刷新策略下拉选项
+        strat_box["values"] = _strategy_values()
+        from joint import kernel_choice as KC
+        js = strat.get() if kern_v.get() == "joint" and strat.get().startswith("joint") else "joint_staged"
+        KC.write_all(kern_v.get(), js)
+        note_v.set("已记录，重启对局生效")
+
+    kern_box.bind("<<ComboboxSelected>>", _on_kernel_change)
+    strat_box.bind("<<ComboboxSelected>>", _on_kernel_change)
     ttk.Label(top, text="人设：").pack(side="left")
     per = tk.StringVar(value=persona.persona_id)
     ttk.Combobox(top, textvariable=per, state="readonly", width=12,
                  values=P.available()).pack(side="left", padx=4)
-    ttk.Label(top, text="（下一局生效）", foreground="#777").pack(side="left")
+    note_v = tk.StringVar(value="")
+    ttk.Label(top, textvariable=note_v, foreground="#a60").pack(side="left", padx=4)
 
     def refresh():
         score_v.set(f"比分  你 {game.score['human']} : {game.score['robot']} 机械手"
@@ -596,8 +624,8 @@ def main():
     ap.add_argument("--strategy", default="hedge",
                     choices=[k for k, _ in B.choices()] + ["llm", "joint_staged", "joint_joint", "joint_staged_soft"],
                     help="机器人策略（joint_* 需配 --kernel joint）")
-    ap.add_argument("--kernel", choices=["classic", "joint"], default="classic",
-                    help="对局内核：classic=原内核；joint=L0/L1 分层心理战内核")
+    ap.add_argument("--kernel", choices=["classic", "joint"], default=None,
+                    help="对局内核：classic=原内核；joint=L0/L1 分层心理战内核（不填读 kernel_choice.json）")
     ap.add_argument("--user-id", default="anonymous", help="用户隔离 id（joint 内核用）")
     ap.add_argument("--persona", default=P.load_cfg()["persona_id"], choices=P.available())
     ap.add_argument("--rounds", type=int, default=20, help="--cli 模式打几轮")
@@ -609,6 +637,14 @@ def main():
     ap.add_argument("--no-hand", action="store_true", help="连假手都不用（纯逻辑）")
     args = ap.parse_args()
     args.dry_run = not args.live
+    # 内核选择：显式 --kernel 优先，否则读 GUI 下拉写入的配置
+    if args.kernel is None:
+        from joint import kernel_choice as KC
+        args.kernel = KC.read_choice()
+    # joint 内核下，若 strategy 还是默认 hedge，改用配置里记的 joint 策略
+    if args.kernel == "joint" and args.strategy == "hedge":
+        from joint import kernel_choice as KC
+        args.strategy = KC.read_joint_strategy()
 
     print("=" * 60)
     print(f" 策略={args.strategy}  人设={args.persona}  "
