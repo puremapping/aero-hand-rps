@@ -426,8 +426,18 @@ def run_gui(args):
         for b in mv.values():
             b.config(state="normal")
         # joint 内核：话术在人出拳前就推给 GUI（原内核无 on_utter，不受影响）
+        # ⚠ 不能走 box——_wait_click 会吞掉所有非 human 事件。用 root.after 排到主线程。
         if hasattr(game, "on_utter"):
-            game.on_utter = lambda text, rnd: box.put(("utter", text))
+            def _show_utter(text, rnd):
+                def _do():
+                    say.set(text or "")
+                    if text:
+                        talk.configure(state="normal")
+                        talk.insert("end", f"第{rnd}轮 大肥鱼：{text}\n")
+                        talk.see("end")
+                        talk.configure(state="disabled")
+                root.after(0, _do)
+            game.on_utter = _show_utter
         if cam is not None:
             def get_human():
                 """3-2-1 倒计时 **与** 摄像头识别同时开始（用户要求：出拳同时识别）。"""
@@ -493,14 +503,6 @@ def run_gui(args):
                 elif kind == "decider":
                     lab = val.get("label") or "Hedge"
                     who_v.set(f"当前出拳方：{lab}")
-                elif kind == "utter":
-                    # joint 内核：点下一轮后、人出拳前就显示话术
-                    say.set(val or "")
-                    if val:
-                        talk.configure(state="normal")
-                        talk.insert("end", f"第{game.round_no}轮 大肥鱼：{val}\n")
-                        talk.see("end")
-                        talk.configure(state="disabled")
                 elif kind == "recovered":
                     lab = val.get("label") or "LLM"
                     who_v.set(f"当前出拳方：{lab}")
