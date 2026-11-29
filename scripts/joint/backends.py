@@ -92,13 +92,14 @@ class _JointBase:
     staged = False
 
     def __init__(self, seed=None, store=None, eta_l0=0.3, eta_l1=0.3,
-                 beta=1.5, l0_lock=0.8):
+                 beta=1.5, l0_lock=0.8, prefreeze_scale=0.0):
         self.rng = random.Random(seed)
         self.store = store
         self.eta_l0 = eta_l0
         self.eta_l1 = eta_l1
         self.beta = beta
         self.l0_lock = l0_lock
+        self.prefreeze_scale = prefreeze_scale    # J3=0.5；J1=0（冻结前不学）；J2 不用（恒学）
         # L0：两臂权重
         self.l0 = {"open": 1.0, "closed": 1.0}
         self.gate_open = False
@@ -166,14 +167,22 @@ class _JointBase:
         gate, uid, text, probs, move = self._cur
         predicted = max(probs, key=probs.get) if probs else None
 
-        # L1 学习：staged 版只在 L0 解冻后学；joint 版一直学
-        learn_l1 = gate and (not self.staged or self.l0_frozen)
+        # L1 学习缩放：
+        #   J1 staged        : 冻结前 0（不学）、冻结后 1
+        #   J2 joint         : 恒 1
+        #   J3 staged_soft   : 冻结前 0.5、冻结后 1（不浪费开臂数据，又保留轻重）
+        if gate:
+            l1_scale = 1.0 if (not self.staged or self.l0_frozen) else self.prefreeze_scale
+        else:
+            l1_scale = 0.0
+        learn_l1 = l1_scale > 0
         if learn_l1 and uid:
             self.counts[uid][human] += 1
             hit = (predicted == human)
-            self.l1[uid] *= math.exp(-self.eta_l1 * (0.0 if hit else 1.0))
+            self.l1[uid] *= math.exp(-self.eta_l1 * l1_scale * (0.0 if hit else 1.0))
         self.round_log.append({"gate": gate, "uid": uid, "predicted": predicted,
-                               "actual": human, "l1_learned": bool(learn_l1)})
+                               "actual": human, "l1_scale": l1_scale,
+                               "l1_learned": bool(learn_l1)})
         self._save()
 
     # ---------- 每局末：L0 bandit 用净胜更新 ----------
@@ -207,12 +216,24 @@ class AlwaysJointBackend(_JointBase):
     staged = False
 
 
+class SoftStagedJointBackend(_JointBase):
+    """J3 分阶段软版：gate 开就学 L1，L0 冻结前半速、冻结后全速。"""
+    name = "后端 J3"
+    staged = True
+
+    def __init__(self, seed=None, store=None, **kw):
+        kw.setdefault("prefreeze_scale", 0.5)
+        super().__init__(seed=seed, store=store, **kw)
+
+
 def make_joint(name, seed=None, store=None):
     if name == "joint_staged":
         return StagedJointBackend(seed=seed, store=store)
     if name == "joint_joint":
         return AlwaysJointBackend(seed=seed, store=store)
-    raise KeyError(f"未知 joint 后端 {name}，可选：joint_staged / joint_joint")
+    if name == "joint_staged_soft":
+        return SoftStagedJointBackend(seed=seed, store=store)
+    raise KeyError(f"未知 joint 后端 {name}，可选：joint_staged / joint_joint / joint_staged_soft")
 
 
 def _now():
