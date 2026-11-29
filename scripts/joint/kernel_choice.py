@@ -37,9 +37,20 @@ def read_joint_strategy():
         return "joint_staged"
 
 
-def write_all(kernel, joint_strategy=None):
+def read_user_id():
+    try:
+        with open(CHOICE_FILE, encoding="utf-8") as f:
+            d = json.load(f)
+        return d.get("user_id", "anonymous")
+    except Exception:
+        return "anonymous"
+
+
+def write_all(kernel, joint_strategy=None, user_id=None):
     d = {"kernel": kernel}
     if joint_strategy:
         d["joint_strategy"] = joint_strategy
+    if user_id:
+        d["user_id"] = user_id
     with open(CHOICE_FILE, "w", encoding="utf-8") as f:
         json.dump(d, f, ensure_ascii=False, indent=2)

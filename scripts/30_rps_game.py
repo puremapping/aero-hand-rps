@@ -397,16 +397,24 @@ def run_gui(args):
                              values=_strategy_values())
     strat_box.pack(side="left", padx=4)
 
+    uid_v = tk.StringVar(value=args.user_id)
+    ttk.Label(top, text="用户：").pack(side="left")
+
     def _on_kernel_change(_e=None):
-        # 内核/策略写盘，下次启动生效；同时刷新策略下拉选项
+        # 内核/策略/用户写盘，下次启动生效；同时刷新策略下拉选项
         strat_box["values"] = _strategy_values()
         from joint import kernel_choice as KC
         js = strat.get() if kern_v.get() == "joint" and strat.get().startswith("joint") else "joint_staged"
-        KC.write_all(kern_v.get(), js)
+        uid = uid_v.get().strip() or "anonymous"
+        KC.write_all(kern_v.get(), js, uid)
         note_v.set("已记录，重启对局生效")
 
     kern_box.bind("<<ComboboxSelected>>", _on_kernel_change)
     strat_box.bind("<<ComboboxSelected>>", _on_kernel_change)
+    uid_entry = tk.Entry(top, textvariable=uid_v, width=10)
+    uid_entry.pack(side="left", padx=4)
+    uid_entry.bind("<FocusOut>", _on_kernel_change)
+    uid_entry.bind("<Return>", _on_kernel_change)
     ttk.Label(top, text="人设：").pack(side="left")
     per = tk.StringVar(value=persona.persona_id)
     ttk.Combobox(top, textvariable=per, state="readonly", width=12,
@@ -664,6 +672,10 @@ def main():
     if args.kernel == "joint" and args.strategy == "hedge":
         from joint import kernel_choice as KC
         args.strategy = KC.read_joint_strategy()
+    # user_id：显式 --user-id 优先，否则读配置
+    if args.user_id == "anonymous":
+        from joint import kernel_choice as KC
+        args.user_id = KC.read_user_id()
 
     print("=" * 60)
     print(f" 策略={args.strategy}  人设={args.persona}  "
