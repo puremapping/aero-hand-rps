@@ -192,9 +192,7 @@ class CameraHuman:
 def run_cli(args):
     persona = P.Persona(args.persona, dry_run=args.dry_run or not L.load_key())
     hand = None if args.no_hand else _open_hand(args)
-    game = F.Game(strategy=args.strategy, persona=persona, hand=hand,
-                  dry_run=args.dry_run, rounds_per_bout=args.rounds_per_bout,
-                  timing=F.Timing(think=args.think), seed=args.seed)
+    game = _make_game(args, persona, hand)
 
     cam = None
     if args.cam and not args.no_cam:
@@ -249,9 +247,7 @@ def run_gui(args):
 
     persona = P.Persona(args.persona, dry_run=args.dry_run or not L.load_key())
     hand = None if args.no_hand else _open_hand(args)
-    game = F.Game(strategy=args.strategy, persona=persona, hand=hand,
-                  dry_run=args.dry_run, rounds_per_bout=args.rounds_per_bout,
-                  timing=F.Timing(think=args.think), seed=args.seed)
+    game = _make_game(args, persona, hand)
 
     cam = None
     if args.cam:
@@ -561,6 +557,20 @@ def run_gui(args):
 
 # ─────────────────────────── 公共 ───────────────────────────
 
+def _make_game(args, persona, hand):
+    """按 --kernel 选对局内核。classic=原内核（行为不变）；joint=分层心理战内核。"""
+    if getattr(args, "kernel", "classic") == "joint":
+        from joint import core as JC
+        strat = args.strategy if args.strategy in ("joint_staged", "joint_joint") else "joint_staged"
+        return JC.JointGame(strategy=strat,
+                            user_id=getattr(args, "user_id", "anonymous") or "anonymous",
+                            hand=hand, dry_run=args.dry_run,
+                            rounds_per_bout=args.rounds_per_bout, seed=args.seed, verbose=True)
+    return F.Game(strategy=args.strategy, persona=persona, hand=hand,
+                  dry_run=args.dry_run, rounds_per_bout=args.rounds_per_bout,
+                  timing=F.Timing(think=args.think), seed=args.seed)
+
+
 def _open_hand(args):
     from agent import open_hand
     h = open_hand(dry_run=args.dry_run)
@@ -579,7 +589,11 @@ def main():
     ap.add_argument("--auto-human", default="wsls",
                     help="模拟人类类型：" + ",".join(H.ALL_KINDS))
     ap.add_argument("--strategy", default="hedge",
-                    choices=[k for k, _ in B.choices()] + ["llm"], help="机器人策略")
+                    choices=[k for k, _ in B.choices()] + ["llm", "joint_staged", "joint_joint"],
+                    help="机器人策略（joint_* 需配 --kernel joint）")
+    ap.add_argument("--kernel", choices=["classic", "joint"], default="classic",
+                    help="对局内核：classic=原内核；joint=L0/L1 分层心理战内核")
+    ap.add_argument("--user-id", default="anonymous", help="用户隔离 id（joint 内核用）")
     ap.add_argument("--persona", default=P.load_cfg()["persona_id"], choices=P.available())
     ap.add_argument("--rounds", type=int, default=20, help="--cli 模式打几轮")
     ap.add_argument("--rounds-per-bout", type=int, default=5)
