@@ -100,6 +100,11 @@ class JointGame:
         winner = "robot" if w > l else "human" if l > w else "draw"
         net = w - l                              # L0/L1 bandit 的统一奖励：净胜
         self.backend.observe_bout(net, winner)   # 局末回传给 L0（和分阶段版的 L1 解冻）
+        # 局末按最新权重为「下一局」重新采样 gate。
+        # 必须在 finish_bout 内部做，不能只靠 CLI/GUI 的 start_bout——
+        # 那条只在第一局调一次，会导致后续所有局共用第一次抽的开关（真 bug）。
+        self.backend.start_bout()
+        self.emit({"type": "l0_gate", "open": self.backend.gate_open, "bout": self.bout})
         ev = {"type": "bout", "bout": self.bout, "robot_wins": w,
               "human_wins": l, "draws": d, "winner": winner, "review": "", "net": net}
         self.emit(ev)

@@ -227,7 +227,12 @@ def run_cli(args):
                                         -B.outcome(ev["robot"], ev["human"]))
         print(f"    {game.score}  时间戳 {'✅' if ev['order_ok'] else '❌'}  "
               f"通道={ev['channel']}")
-    if game.history:
+        # joint 内核的 L0 是局级 bandit：每 rounds_per_bout 轮必须封一局，
+        # 让 finish_bout 结算净胜并为下一局重采样 gate。原内核不需要这步（它靠 GUI 分局）。
+        if getattr(args, "kernel", "classic") == "joint" and game.bout_done():
+            bev = game.finish_bout()
+            print(f"   [局{bev['bout']}] 净胜={bev['net']:+d} → L0 重采样下一局")
+    if game.history and not (getattr(args, "kernel", "classic") == "joint" and len(game.history) % game.rounds_per_bout == 0):
         ev = game.finish_bout()
         print(f"\n本局结束：机器人 {ev['robot_wins']} / 你 {ev['human_wins']} / 平 {ev['draws']}"
               f" → {ev['winner']}")
